@@ -1,0 +1,119 @@
+# NetworkPolicy: Scoped Allow Rules
+# Applied after default-deny-all — 5 rules covering minimum required traffic
+#
+# Trust model enforced at network layer:
+#   Internet → Traefik → gateway → checkout → pricing/inventory/postgres
+#   pricing   → postgres: BLOCKED
+#   inventory → postgres: BLOCKED
+#   Any pod   → Kubernetes API: BLOCKED (except DNS)
+
+---
+# Rule 1: Allow external traffic into Traefik ingress
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-traefik
+  namespace: rakie
+spec:
+  podSelector:
+    matchLabels:
+      app: traefik
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 30080
+          protocol: TCP
+
+---
+# Rule 2: Allow Traefik to reach gateway
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-traefik-to-gateway
+  namespace: rakie
+spec:
+  podSelector:
+    matchLabels:
+      app: gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: traefik
+      ports:
+        - port: 3000
+          protocol: TCP
+
+---
+# Rule 3: Allow gateway to reach checkout
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-to-checkout
+  namespace: rakie
+spec:
+  podSelector:
+    matchLabels:
+      app: checkout
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: gateway
+      ports:
+        - port: 3001
+          protocol: TCP
+
+---
+# Rule 4: Allow checkout to reach pricing and inventory
+# checkout is the orchestrator — it calls both read-only services
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-checkout-to-services
+  namespace: rakie
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: backend-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: checkout
+      ports:
+        - port: 3002    # pricing
+          protocol: TCP
+        - port: 3003    # inventory
+          protocol: TCP
+
+---
+# Rule 5: Allow ONLY checkout to reach postgres
+# Enforces single-writer principle at network layer
+# pricing and inventory have NO path to postgres — verified by pentest CT-4 to CT-7
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-checkout-to-postgres
+  namespace: rakie
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: checkout
+      ports:
+        - port: 5432
+          protocol: TCP

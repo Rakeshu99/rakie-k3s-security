@@ -1,0 +1,57 @@
+# kube-prometheus-stack Helm values
+# Installs: Prometheus, Grafana, AlertManager, kube-state-metrics, node-exporter
+#
+# INSTALL:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm repo update
+#   kubectl create namespace monitoring
+#   helm install monitoring prometheus-community/kube-prometheus-stack \
+#     --namespace monitoring \
+#     -f monitoring/prometheus/values.yaml
+
+grafana:
+  service:
+    type: NodePort
+    nodePort: 32000        # Access at http://<node-ip>:32000
+  
+  adminPassword: "prom-operator"   # Change in production
+  
+  # Additional dashboards auto-provisioned
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: default
+          orgId: 1
+          folder: ''
+          type: file
+          disableDeletion: false
+          editable: true
+          options:
+            path: /var/lib/grafana/dashboards/default
+
+prometheus:
+  prometheusSpec:
+    # Scrape interval — 30s is sufficient for this lab
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    
+    # Retain 7 days of metrics
+    retention: 7d
+    
+    # ServiceMonitor selector — discover all ServiceMonitors in cluster
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+
+alertmanager:
+  alertmanagerSpec:
+    # Alert retention
+    retention: 120h
+
+# kube-state-metrics — exposes Kubernetes object metrics
+kube-state-metrics:
+  enabled: true
+
+# node-exporter — exposes host-level metrics (CPU, memory, disk)
+nodeExporter:
+  enabled: true

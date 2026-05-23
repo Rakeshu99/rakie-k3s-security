@@ -1,0 +1,20 @@
+# NetworkPolicy: default-deny-all
+# Applied to rakie namespace — blocks ALL ingress and egress by default
+# This is the foundation; scoped allow rules are applied separately
+#
+# Security impact: eliminates flat trust zone, forces explicit allow-listing
+# CVSS impact: breaks lateral movement chain (CVE-2026-42033 exploit path severed)
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: rakie
+  labels:
+    app.kubernetes.io/component: security
+    security.hardening/applied: "true"
+spec:
+  podSelector: {}       # Applies to ALL pods in namespace
+  policyTypes:
+    - Ingress
+    - Egress

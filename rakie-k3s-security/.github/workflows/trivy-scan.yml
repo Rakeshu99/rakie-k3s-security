@@ -1,0 +1,133 @@
+# .github/workflows/trivy-scan.yml
+#
+# CI Security Gate — runs Trivy container scanning on every push
+# Scans all 4 application images and fails on CRITICAL CVEs
+#
+# Results appear in:
+#   - GitHub Actions logs (per-image breakdown)
+#   - GitHub Security tab (SARIF upload)
+#   - PR checks (blocks merge if CRITICAL found)
+#
+# To add to your repo:
+#   1. Ensure images are built before this step (or use pre-built tags)
+#   2. Set REGISTRY secret if pushing to private registry
+#   3. Adjust SEVERITY threshold as needed
+
+name: Container Security Scan (Trivy)
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - 'services/**'
+      - 'k8s/**'
+      - '.github/workflows/trivy-scan.yml'
+  pull_request:
+    branches: [ main ]
+  schedule:
+    # Run weekly even without code changes — catches new CVEs
+    - cron: '0 08 * * 1'
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository_owner }}/rakie
+
+jobs:
+  trivy-scan:
+    name: Trivy Image Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # Required for SARIF upload to Security tab
+
+    strategy:
+      matrix:
+        service: [gateway, checkout, pricing, inventory]
+      fail-fast: false          # Scan all images even if one fails
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build image — ${{ matrix.service }}
+        run: |
+          docker build \
+            -t ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:${{ github.sha }} \
+            ./services/${{ matrix.service }}
+
+      - name: Run Trivy vulnerability scanner — ${{ matrix.service }}
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: '${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:${{ github.sha }}'
+          format: 'sarif'
+          output: 'trivy-${{ matrix.service }}.sarif'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'            # Fail the job on CRITICAL/HIGH findings
+          ignore-unfixed: false     # Report even if no fix available
+          vuln-type: 'os,library'   # Scan both Alpine packages and npm
+
+      - name: Upload Trivy results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()              # Upload even if scan fails (for visibility)
+        with:
+          sarif_file: 'trivy-${{ matrix.service }}.sarif'
+          category: 'trivy-${{ matrix.service }}'
+
+      - name: Save scan results as artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy-results-${{ matrix.service }}
+          path: trivy-${{ matrix.service }}.sarif
+          retention-days: 30
+
+  kubeaudit-check:
+    name: kubeaudit Manifest Review
+    runs-on: ubuntu-latest
+    needs: []                   # Runs in parallel with trivy-scan
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install kubeaudit
+        run: |
+          curl -sSL https://github.com/Shopify/kubeaudit/releases/download/v0.22.2/kubeaudit_linux_amd64.tar.gz \
+            | tar xz
+          sudo mv kubeaudit /usr/local/bin/
+
+      - name: Run kubeaudit on all manifests
+        run: |
+          echo "=== Scanning k8s/securitycontext/ ==="
+          kubeaudit all -f k8s/securitycontext/securitycontext-all-deployments.yaml \
+            --exitcode 0 2>&1 | tee security/kubeaudit/ci-audit-result.txt
+
+          echo "=== Scanning k8s/networkpolicy/ ==="
+          kubeaudit netpols -f k8s/networkpolicy/00-default-deny-all.yaml \
+            --exitcode 0 2>&1 | tee -a security/kubeaudit/ci-audit-result.txt
+
+      - name: Upload kubeaudit results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kubeaudit-results
+          path: security/kubeaudit/ci-audit-result.txt
+
+  security-summary:
+    name: Security Summary
+    runs-on: ubuntu-latest
+    needs: [trivy-scan, kubeaudit-check]
+    if: always()
+
+    steps:
+      - name: Post summary
+        run: |
+          echo "## 🔐 Security Scan Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| Trivy (gateway) | ${{ needs.trivy-scan.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Trivy (checkout) | ${{ needs.trivy-scan.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Trivy (pricing) | ${{ needs.trivy-scan.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Trivy (inventory) | ${{ needs.trivy-scan.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| kubeaudit | ${{ needs.kubeaudit-check.result }} |" >> $GITHUB_STEP_SUMMARY

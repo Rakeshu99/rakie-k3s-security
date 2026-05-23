@@ -1,0 +1,33 @@
+# Node.js
+node_modules/
+npm-debug.log*
+.npm
+
+# Secrets — never commit real values
+# The secret.yaml in k8s/secrets/ contains placeholder base64 values only
+*.env
+.env.*
+!.env.example
+
+# Scan results (may contain CVE details)
+security/trivy/results/
+security/kubeaudit/results/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# K8s generated
+kubeconfig
+*.kubeconfig
+
+# Build artifacts
+dist/
+build/
+*.tar.gz
