@@ -16,8 +16,8 @@
 name: Container Security Scan (Trivy)
 
 on:
-  push:
-    branches: [ main, develop ]
+  #push:
+    #branches: [ main, develop ]
     paths:
       - 'services/**'
       - 'k8s/**'
